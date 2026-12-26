@@ -158,6 +158,59 @@ func TestMessageShowCutsProvenQuoteOnly(t *testing.T) {
 	}
 }
 
+func TestMessageShowOwnerRecipientAddresses(t *testing.T) {
+	db := openTestDB(t)
+	fx := seedMessagesFixture(t, db)
+	execState(t, db, "INSERT INTO reglage (cle, valeur) VALUES (?,?)",
+		"adresses_titulaire", "  Alias@Example.com , Second@Example.com, ")
+	execState(t, db, "INSERT INTO espace (id, slug, nom) VALUES (100, 'fixture-space', 'Fixture space')")
+	for _, account := range []struct {
+		slug, address string
+		active        int
+	}{
+		{"active", "  Account@Example.com  ", 1},
+		{"inactive", "inactive@example.com", 0},
+		{"nonmail", "fixture-account", 1},
+		{"empty", "", 1},
+	} {
+		execState(t, db, "INSERT INTO compte (slug, espace_id, provider, identifiant, actif) VALUES (?,100,'demo',?,?)",
+			account.slug, account.address, account.active)
+	}
+	for _, test := range []struct {
+		name, address string
+		owner         bool
+	}{
+		{"identity", "OWNER@fixture.test", true},
+		{"first alias", "ALIAS@example.com", true},
+		{"second alias", "second@example.com", true},
+		{"active account", "account@example.com", true},
+		{"inactive account", "inactive@example.com", false},
+		{"not an email", "fixture-account", false},
+		{"empty", "", false},
+		{"other", "other@example.com", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			execState(t, db, "DELETE FROM message_destinataire WHERE message_id=?", fx.mailSecond)
+			execState(t, db, "INSERT INTO message_destinataire (message_id, mail, role) VALUES (?,?,'cc')",
+				fx.mailSecond, test.address)
+			shown, err := db.MessageShow(context.Background(), fx.mailSecond, MessageShowOptions{
+				Location: parisLoc(t), Now: messagesTestNow,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			recipients := shown.Recipients
+			if recipients == nil || len(recipients.List) != 1 {
+				t.Fatalf("recipients: %+v", recipients)
+			}
+			if recipients.OwnerListed != test.owner || recipients.List[0].IsOwner != test.owner {
+				t.Errorf("address %q: OwnerListed=%v IsOwner=%v, want both %v",
+					test.address, recipients.OwnerListed, recipients.List[0].IsOwner, test.owner)
+			}
+		})
+	}
+}
+
 func TestMessageSearchFTSAndRefusals(t *testing.T) {
 	db := openTestDB(t)
 	fx := seedMessagesFixture(t, db)

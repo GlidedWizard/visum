@@ -32,14 +32,9 @@ func messageMail(ctx context.Context, c *sql.Conn, messageID int64) (*core.Sourc
 }
 
 func (d *DB) messageRecipients(ctx context.Context, c *sql.Conn, messageID int64) (*MessageRecipients, error) {
-	ownerRows, err := rowMap(ctx, c,
-		"SELECT valeur FROM identite WHERE personne_id IN (SELECT id FROM personne WHERE est_titulaire=1) AND valide_au IS NULL")
+	ownerAddresses, err := messageOwnerAddresses(ctx, c)
 	if err != nil {
 		return nil, err
-	}
-	ownerAddresses := map[string]bool{}
-	for _, owner := range ownerRows {
-		ownerAddresses[strings.ToLower(rowString(owner, "valeur"))] = true
 	}
 	rows, err := rowMap(ctx, c,
 		"SELECT nom, mail, role, personne_id FROM message_destinataire WHERE message_id=? AND role IN ('to','cc') "+
@@ -49,7 +44,7 @@ func (d *DB) messageRecipients(ctx context.Context, c *sql.Conn, messageID int64
 	}
 	out := &MessageRecipients{List: []MessageRecipientLine{}}
 	for _, row := range rows {
-		mail := strings.ToLower(rowString(row, "mail"))
+		mail := strings.ToLower(strings.TrimSpace(rowString(row, "mail")))
 		line := MessageRecipientLine{
 			Role: rowString(row, "role"), Name: textPtr(row, "nom"), Mail: textPtr(row, "mail"),
 			IsOwner: ownerAddresses[mail],
@@ -60,4 +55,30 @@ func (d *DB) messageRecipients(ctx context.Context, c *sql.Conn, messageID int64
 		out.List = append(out.List, line)
 	}
 	return out, nil
+}
+
+func messageOwnerAddresses(ctx context.Context, c *sql.Conn) (map[string]bool, error) {
+	ownerRows, err := rowMap(ctx, c,
+		"SELECT valeur FROM identite WHERE personne_id IN (SELECT id FROM personne WHERE est_titulaire=1) AND valide_au IS NULL "+
+			"UNION SELECT identifiant FROM compte WHERE actif=1 AND instr(identifiant,'@')>0")
+	if err != nil {
+		return nil, err
+	}
+	setting, err := oneRow(ctx, c, "SELECT valeur FROM reglage WHERE cle='adresses_titulaire'")
+	if err != nil {
+		return nil, err
+	}
+	addresses := map[string]bool{}
+	add := func(raw string) {
+		if addr := strings.ToLower(strings.TrimSpace(raw)); addr != "" {
+			addresses[addr] = true
+		}
+	}
+	for _, row := range ownerRows {
+		add(rowString(row, "valeur"))
+	}
+	for _, part := range strings.Split(rowString(setting, "valeur"), ",") {
+		add(part)
+	}
+	return addresses, nil
 }
