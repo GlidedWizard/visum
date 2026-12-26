@@ -46,3 +46,25 @@ func TestMessageShowMailFields(t *testing.T) {
 		}
 	}
 }
+
+func TestMessageShowRecipientNoteTranslations(t *testing.T) {
+	for _, lang := range []string{"en", "fr"} {
+		t.Run(lang, func(t *testing.T) {
+			tr, err := core.NewTranslator(lang)
+			if err != nil {
+				t.Fatal(err)
+			}
+			native := nativeRead{rt: runtimeConfig{tr: tr}}
+			text, err := core.EncodeJSON(recipientsValue(&store.MessageRecipients{}, native), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(text, "19/10/2026") || strings.Contains(text, "Graph") {
+				t.Errorf("stale or provider-specific note: %s", text)
+			}
+			if !strings.Contains(text, "message show --fresh") {
+				t.Errorf("missing source reread guidance: %s", text)
+			}
+		})
+	}
+}
